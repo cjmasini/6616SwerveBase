@@ -1,10 +1,17 @@
 package frc.robot.subsystems;
 
+import java.util.List;
+
 import com.ctre.phoenix6.hardware.Pigeon2;
 import com.pathplanner.lib.auto.AutoBuilder;
 import com.pathplanner.lib.config.RobotConfig;
+import com.pathplanner.lib.path.GoalEndState;
+import com.pathplanner.lib.path.PathPlannerPath;
+import com.pathplanner.lib.path.Waypoint;
 
+import edu.wpi.first.math.Matrix;
 import edu.wpi.first.math.controller.PIDController;
+import edu.wpi.first.math.estimator.SwerveDrivePoseEstimator;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
@@ -12,8 +19,11 @@ import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
 import edu.wpi.first.math.kinematics.SwerveDriveOdometry;
 import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
+import edu.wpi.first.math.numbers.N1;
+import edu.wpi.first.math.numbers.N3;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
+import edu.wpi.first.wpilibj2.command.Command;
 import frc.robot.Constants.AutonConstants;
 import frc.robot.Constants.CANIdConstants;
 import frc.robot.Constants.RobotConstants;
@@ -50,16 +60,8 @@ public class DriveSubsystem extends CancelableSubsystemBase {
   // PID Controller for orientation to supplied angle
   private final PIDController orientationController;
 
-  // Odometry class for tracking robot pose
-  SwerveDriveOdometry odometry = new SwerveDriveOdometry(
-      RobotConstants.DRIVE_KINEMATICS,
-      Rotation2d.fromDegrees(getGyroOrientation()),
-      new SwerveModulePosition[] {
-          frontLeftModule.getPosition(),
-          frontRightModule.getPosition(),
-          backLeftModule.getPosition(),
-          backRightModule.getPosition()
-      });
+  // Pose estimator for tracking robot pose with odometry + vision
+  private final SwerveDrivePoseEstimator poseEstimator;
 
   public DriveSubsystem() {
     RobotConfig config;
@@ -82,6 +84,17 @@ public class DriveSubsystem extends CancelableSubsystemBase {
       DriverStation.reportError("Failed to load PathPlanner config and configure AutoBuilder", e.getStackTrace());
     }
 
+    poseEstimator = new SwerveDrivePoseEstimator(
+        RobotConstants.DRIVE_KINEMATICS,
+        Rotation2d.fromDegrees(getGyroOrientation()),
+        new SwerveModulePosition[] {
+            frontLeftModule.getPosition(),
+            frontRightModule.getPosition(),
+            backLeftModule.getPosition(),
+            backRightModule.getPosition()
+        },
+        new Pose2d());
+
     orientationController = new PIDController(.01, 0, 0);
     orientationController.enableContinuousInput(-180, 180);
   }
@@ -89,7 +102,7 @@ public class DriveSubsystem extends CancelableSubsystemBase {
   @Override
   public void periodic() {
     // Update the odometry in the periodic block
-    odometry.update(
+    poseEstimator.update(
         Rotation2d.fromDegrees(getGyroOrientation()),
         new SwerveModulePosition[] {
             frontLeftModule.getPosition(),
@@ -97,6 +110,7 @@ public class DriveSubsystem extends CancelableSubsystemBase {
             backLeftModule.getPosition(),
             backRightModule.getPosition()
         });
+
     logPose("Odometry", getPose());
     SmartDashboard.putNumber("gyroOrientation", getGyroOrientation());
   }
@@ -216,7 +230,7 @@ public class DriveSubsystem extends CancelableSubsystemBase {
    * @return The pose (x / y coordinates and rotation)
    */
   public Pose2d getPose() {
-    return odometry.getPoseMeters();
+    return poseEstimator.getEstimatedPosition();
   }
 
   /**
@@ -226,7 +240,7 @@ public class DriveSubsystem extends CancelableSubsystemBase {
    *             The pose to which to set the odometry.
    */
   public void updatePose(Pose2d pose) {
-    odometry.resetPosition(
+    poseEstimator.resetPosition(
         Rotation2d.fromDegrees(getGyroOrientation()),
         new SwerveModulePosition[] {
             frontLeftModule.getPosition(),
@@ -235,6 +249,26 @@ public class DriveSubsystem extends CancelableSubsystemBase {
             backRightModule.getPosition()
         },
         pose);
+  }
+
+  /**
+   * Adds a vision-based pose measurement into the pose estimator.
+   *
+   * @param visionRobotPoseMeters    Robot pose from vision
+   * @param timestampSeconds         Timestamp of the vision measurement (in
+   *                                 seconds).
+   * @param visionMeasurementStdDevs Std devs for [x, y, theta] in meters /
+   *                                 radians.
+   */
+  public void addVisionMeasurement(
+      Pose2d visionRobotPoseMeters,
+      double timestampSeconds,
+      Matrix<N3, N1> visionMeasurementStdDevs) {
+
+    poseEstimator.addVisionMeasurement(
+        visionRobotPoseMeters,
+        timestampSeconds,
+        visionMeasurementStdDevs);
   }
 
   /**
@@ -310,12 +344,57 @@ public class DriveSubsystem extends CancelableSubsystemBase {
   }
 
   /**
-   * Drives the robot to achieve the desired pose based on the current odometry
-   *
-   * @param desiredOffset The Pose2d representing the target position & rotation.
+   * Builds a PathPlannerPath from the current robot pose to the supplied target
+   * pose.
+   * 
+   * @param targetPose The desired target pose
+   * @return The generated PathPlannerPath
    */
-  public void driveToPose(Pose2d desiredOffset) {
-    
+  public PathPlannerPath buildPathToPose(Pose2d targetPose) {
+    Pose2d startPose = new Pose2d(
+        getPose().getTranslation(),
+        getPose().getRotation());
+
+    List<Waypoint> waypoints = PathPlannerPath.waypointsFromPoses(startPose, targetPose);
+
+    PathPlannerPath path = new PathPlannerPath(
+        waypoints,
+        AutonConstants.ON_THE_FLY_PATH_CONSTRAINTS,
+        null,
+        new GoalEndState(
+            0.0,
+            targetPose.getRotation()));
+
+    path.preventFlipping = true;
+
+    return path;
+  }
+
+  /**
+   * Drives the robot to the supplied field-relative pose (For the blue side)
+   * by generating an on-the-fly PathPlanner path from the current pose to
+   * the target and scheduling it through AutoBuilder.
+   *
+   * @param destinationPose Desired Pose2d on the field.
+   */
+  public void driveToPose(Pose2d destinationPose) {
+    PathPlannerPath path = buildPathToPose(destinationPose);
+
+    AutoBuilder
+        .followPath(path)
+        .withTimeout(3.0)
+        .schedule();
+  }
+
+  /**
+   * Creates a command that drives the robot to the supplied field-relative pose
+   * 
+   * @param targetPose The desired target pose
+   * @return The command to drive to the pose
+   */
+  public Command createDriveToPoseCommand(Pose2d targetPose) {
+    PathPlannerPath path = buildPathToPose(targetPose);
+    return AutoBuilder.followPath(path).withTimeout(3);
   }
 
   /**

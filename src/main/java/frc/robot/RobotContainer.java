@@ -9,6 +9,8 @@ import java.util.List;
 import com.pathplanner.lib.auto.AutoBuilder;
 import com.pathplanner.lib.auto.NamedCommands;
 
+import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.wpilibj.smartdashboard.SendableChooser;
 import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
@@ -19,6 +21,7 @@ import frc.robot.commands.ExampleCommand;
 import frc.robot.commands.MoveCommand;
 import frc.robot.subsystems.DriveSubsystem;
 import frc.robot.subsystems.ExampleSubsystem;
+import frc.robot.subsystems.VisionSubsystem;
 
 /**
  * This class is where the bulk of the robot should be declared. Since
@@ -31,6 +34,7 @@ import frc.robot.subsystems.ExampleSubsystem;
 public class RobotContainer {
 
   private final DriveSubsystem driveSubsystem;
+  private final VisionSubsystem visionSubsystem;
   private final ExampleSubsystem exampleSubsystem;
 
   private final CommandXboxController driverXbox = new CommandXboxController(0);
@@ -43,6 +47,7 @@ public class RobotContainer {
   public RobotContainer() {
     // Initialize all subsystems for the robot here
     driveSubsystem = new DriveSubsystem();
+    visionSubsystem = new VisionSubsystem(driveSubsystem);
     exampleSubsystem = new ExampleSubsystem();
 
     // Choosers show up on our dashboard and let us modify options before and during
@@ -68,6 +73,10 @@ public class RobotContainer {
     // input
     MoveCommand moveCommand = new MoveCommand(this.driveSubsystem, this.driverXbox);
     driveSubsystem.setDefaultCommand(moveCommand);
+
+    driverXbox.x().onTrue(
+    driveSubsystem.createDriveToPoseCommand(
+        new Pose2d(2.8, 4.2, Rotation2d.fromDegrees(0.0))));
 
     // Initialize example command and set it to run when the A button is pressed
     ExampleCommand exampleCommand = new ExampleCommand(this.exampleSubsystem);

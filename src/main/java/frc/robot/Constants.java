@@ -3,7 +3,15 @@ package frc.robot;
 import com.pathplanner.lib.config.PIDConstants;
 import com.pathplanner.lib.controllers.PPHolonomicDriveController;
 import com.pathplanner.lib.controllers.PathFollowingController;
+import com.pathplanner.lib.path.PathConstraints;
+
+import edu.wpi.first.apriltag.AprilTagFieldLayout;
+import edu.wpi.first.apriltag.AprilTagFields;
+import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Rotation3d;
+import edu.wpi.first.math.geometry.Transform3d;
 import edu.wpi.first.math.geometry.Translation2d;
+import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
 import edu.wpi.first.math.util.Units;
 
@@ -92,13 +100,62 @@ public final class Constants {
     }
 
     public static final class AutonConstants {
-        // TODO: Tune these values
-        public static final PIDConstants TRANSLATION_PID = new PIDConstants(1.3, 0, 0);
-        public static final PIDConstants ANGLE_PID = new PIDConstants(.01, 0, 0);
+        // PID constants for holonomic auto control (PathPlanner)
+        // TODO: Tune these values on the real robot
+        public static final PIDConstants TRANSLATION_PID = new PIDConstants(1.3, 0.0, 0.0);
+        public static final PIDConstants ANGLE_PID = new PIDConstants(0.01, 0.0, 0.0);
 
+        // Holonomic controller used by AutoBuilder
         public static final PathFollowingController AUTON_CONTROLLER = new PPHolonomicDriveController(
-                TRANSLATION_PID, // Translation PID constants
-                ANGLE_PID); // Rotation PID constants
+                TRANSLATION_PID,
+                ANGLE_PID);
 
+        // TODO: Fine tune these values
+        // On-the-fly PathPlanner constraints
+        // Linear constraints (m/s, m/s^2)
+        public static final double MAX_AUTO_SPEED_MPS = 3.0;
+        public static final double MAX_AUTO_ACCEL_MPS2 = 3.0;
+
+        // Angular constraints (rad/s, rad/s^2)
+        public static final double MAX_AUTO_ANGULAR_SPEED_RAD_PER_SEC = Math.toRadians(360.0);
+        public static final double MAX_AUTO_ANGULAR_ACCEL_RAD_PER_SEC = Math.toRadians(540.0);
+
+        public static final PathConstraints ON_THE_FLY_PATH_CONSTRAINTS = new PathConstraints(
+                AutonConstants.MAX_AUTO_SPEED_MPS,
+                AutonConstants.MAX_AUTO_ACCEL_MPS2,
+                AutonConstants.MAX_AUTO_ANGULAR_SPEED_RAD_PER_SEC,
+                AutonConstants.MAX_AUTO_ANGULAR_ACCEL_RAD_PER_SEC);
     }
+
+    public static final class VisionConstants {
+                 public static final AprilTagFieldLayout APRIL_TAG_LAYOUT =
+                 AprilTagFieldLayout.loadField(AprilTagFields.kDefaultField);
+
+        public static final String FRONT_RIGHT_CAMERA_NAME = "limelight";
+        // +X = forward from robot center, +Y = left from robot center (meters)
+        //
+        private static final Translation2d FRONT_RIGHT_CAMERA_TRANSLATION = new Translation2d(
+                Units.inchesToMeters(9), // forward (meters from robot center)
+                Units.inchesToMeters(9) // left/right (meters from robot center, left is +)
+        );
+        // Height of camera lens above floor (meters)
+        private static final double FRONT_RIGHT_LIMELIGHT_HEIGHT = Units.inchesToMeters(9.5);
+        // Camera orientation relative to robot frame
+        // (roll = around X, pitch = around Y, yaw = around Z)
+        private static final Rotation2d FRONT_RIGHT_LIMELIGHT_ROLL = Rotation2d.fromDegrees(0.0);
+        private static final Rotation2d FRONT_RIGHT_LIMELIGHT_PITCH = Rotation2d.fromDegrees(-20.0); // looking slightly
+                                                                                                     // down
+        private static final Rotation2d FRONT_RIGHT_LIMELIGHT_YAW = Rotation2d.fromDegrees(0.0); // facing straight
+                                                                                                 // forward
+        public static final Transform3d FRONT_RIGHT_LIMELIGHT_TRANSFORM = new Transform3d(
+                new Translation3d(
+                        FRONT_RIGHT_CAMERA_TRANSLATION.getX(),
+                        FRONT_RIGHT_CAMERA_TRANSLATION.getY(),
+                        FRONT_RIGHT_LIMELIGHT_HEIGHT),
+                new Rotation3d(
+                        FRONT_RIGHT_LIMELIGHT_ROLL.getRadians(),
+                        FRONT_RIGHT_LIMELIGHT_PITCH.getRadians(),
+                        FRONT_RIGHT_LIMELIGHT_YAW.getRadians()));
+    }
+
 }
